@@ -3,10 +3,11 @@ import { useEffect, useState } from "react";
 import type { ApiBookmark, ApiCategory, ApiColumn } from "../lib/api";
 
 type Props = {
+  isOpen: boolean;
   bookmark: ApiBookmark | null;
   categories: ApiCategory[];
   columns: ApiColumn[];
-  onSave: (id: string, data: {
+  onSave: (id: string | null, data: {
     title: string;
     url: string;
     description: string;
@@ -17,6 +18,7 @@ type Props = {
 };
 
 export default function BookmarkEditor({
+  isOpen,
   bookmark,
   categories,
   columns,
@@ -33,23 +35,20 @@ export default function BookmarkEditor({
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!bookmark) return;
+    if (!isOpen) return;
 
-    setTitle(bookmark.title);
-    setUrl(bookmark.url);
-    setDescription(bookmark.description ?? "");
-    setCategoryId(bookmark.categoryId ?? "");
-    setCustomFields(bookmark.customFields ?? {});
+    setTitle(bookmark?.title ?? "");
+    setUrl(bookmark?.url ?? "");
+    setDescription(bookmark?.description ?? "");
+    setCategoryId(bookmark?.categoryId ?? "");
+    setCustomFields(bookmark?.customFields ?? {});
     setError("");
-  }, [bookmark]);
+  }, [isOpen, bookmark]);
 
-  if (!bookmark) return null;
+  if (!isOpen) return null;
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-
-    if (!bookmark) return;
-
     setError("");
 
     if (!title.trim()) {
@@ -58,8 +57,10 @@ export default function BookmarkEditor({
     }
 
     let parsedUrl: URL;
+
     try {
       parsedUrl = new URL(url.trim());
+
       if (!["http:", "https:"].includes(parsedUrl.protocol)) {
         throw new Error("Invalid protocol");
       }
@@ -69,14 +70,16 @@ export default function BookmarkEditor({
     }
 
     setSaving(true);
+
     try {
-      await onSave(bookmark._id, {
+      await onSave(bookmark?._id ?? null, {
         title: title.trim(),
         url: parsedUrl.toString(),
         description: description.trim(),
         categoryId: categoryId || null,
         customFields,
       });
+
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save resource.");
@@ -85,14 +88,23 @@ export default function BookmarkEditor({
     }
   }
 
-  function setField(key: string, value: string | number | boolean | null) {
-    setCustomFields((previous) => ({ ...previous, [key]: value }));
+  function setField(
+    key: string,
+    value: string | number | boolean | null
+  ) {
+    setCustomFields((previous) => ({
+      ...previous,
+      [key]: value,
+    }));
   }
 
   return (
-    <div className="editor-backdrop" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) onClose();
-    }}>
+    <div
+      className="editor-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !saving) onClose();
+      }}
+    >
       <section
         className="bookmark-editor"
         role="dialog"
@@ -100,8 +112,16 @@ export default function BookmarkEditor({
         aria-labelledby="bookmark-editor-title"
       >
         <header className="editor-titlebar">
-          <h2 id="bookmark-editor-title">RESOURCE PROPERTIES</h2>
-          <button type="button" onClick={onClose} aria-label="Close editor">
+          <h2 id="bookmark-editor-title">
+            {bookmark ? "EDIT RESOURCE" : "ADD NEW RESOURCE"}
+          </h2>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close editor"
+            disabled={saving}
+          >
             ×
           </button>
         </header>
@@ -109,17 +129,32 @@ export default function BookmarkEditor({
         <form onSubmit={handleSubmit}>
           <label>
             RESOURCE NAME
-            <input value={title} onChange={(e) => setTitle(e.target.value)} required />
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Enter resource name"
+              required
+              maxLength={150}
+            />
           </label>
 
           <label>
             URL
-            <input value={url} onChange={(e) => setUrl(e.target.value)} required />
+            <input
+              type="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://example.com"
+              required
+            />
           </label>
 
           <label>
             CATEGORY
-            <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+            <select
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
+            >
               <option value="">Uncategorised</option>
               {categories.map((category) => (
                 <option key={category._id} value={category._id}>
@@ -134,65 +169,102 @@ export default function BookmarkEditor({
             <textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
+              placeholder="Add a short description..."
               rows={3}
+              maxLength={1000}
             />
           </label>
 
-          {columns.map((column) => {
-            const value = customFields[column.key];
+          {columns.length > 0 && (
+            <div className="editor-custom-fields">
+              <h3>CUSTOM FIELDS</h3>
 
-            return (
-              <label key={column._id}>
-                {column.name.toUpperCase()}
+              {columns.map((column) => {
+                const value = customFields[column.key];
 
-                {column.type === "checkbox" ? (
-                  <input
-                    type="checkbox"
-                    checked={Boolean(value)}
-                    onChange={(e) => setField(column.key, e.target.checked)}
-                  />
-                ) : column.type === "select" ? (
-                  <select
-                    value={value == null ? "" : String(value)}
-                    onChange={(e) => setField(column.key, e.target.value || null)}
-                  >
-                    <option value="">— None —</option>
-                    {(column.options ?? []).map((option) => (
-                      <option key={option} value={option}>{option}</option>
-                    ))}
-                  </select>
-                ) : column.type === "number" ? (
-                  <input
-                    type="number"
-                    value={value == null ? "" : String(value)}
-                    onChange={(e) => setField(
-                      column.key,
-                      e.target.value === "" ? null : Number(e.target.value)
+                return (
+                  <label key={column._id}>
+                    {column.name.toUpperCase()}
+
+                    {column.type === "checkbox" ? (
+                      <input
+                        type="checkbox"
+                        checked={Boolean(value)}
+                        onChange={(e) =>
+                          setField(column.key, e.target.checked)
+                        }
+                      />
+                    ) : column.type === "select" ? (
+                      <select
+                        value={value == null ? "" : String(value)}
+                        onChange={(e) =>
+                          setField(column.key, e.target.value || null)
+                        }
+                      >
+                        <option value="">— None —</option>
+                        {column.options.map((option) => (
+                          <option key={option} value={option}>
+                            {option}
+                          </option>
+                        ))}
+                      </select>
+                    ) : column.type === "number" ? (
+                      <input
+                        type="number"
+                        value={value == null ? "" : String(value)}
+                        onChange={(e) =>
+                          setField(
+                            column.key,
+                            e.target.value === ""
+                              ? null
+                              : Number(e.target.value)
+                          )
+                        }
+                      />
+                    ) : column.type === "date" ? (
+                      <input
+                        type="date"
+                        value={value == null ? "" : String(value)}
+                        onChange={(e) =>
+                          setField(column.key, e.target.value || null)
+                        }
+                      />
+                    ) : (
+                      <input
+                        type={column.type === "url" ? "url" : "text"}
+                        value={value == null ? "" : String(value)}
+                        onChange={(e) =>
+                          setField(column.key, e.target.value || null)
+                        }
+                      />
                     )}
-                  />
-                ) : column.type === "date" ? (
-                  <input
-                    type="date"
-                    value={value == null ? "" : String(value)}
-                    onChange={(e) => setField(column.key, e.target.value || null)}
-                  />
-                ) : (
-                  <input
-                    type={column.type === "url" ? "url" : "text"}
-                    value={value == null ? "" : String(value)}
-                    onChange={(e) => setField(column.key, e.target.value || null)}
-                  />
-                )}
-              </label>
-            );
-          })}
+                  </label>
+                );
+              })}
+            </div>
+          )}
 
-          {error && <p className="editor-error">{error}</p>}
+          {error && (
+            <p className="editor-error" role="alert">
+              {error}
+            </p>
+          )}
 
           <footer className="editor-actions">
-            <button type="button" onClick={onClose}>CANCEL</button>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={saving}
+            >
+              CANCEL
+            </button>
+
             <button type="submit" disabled={saving}>
-              {saving ? "SAVING..." : "SAVE RESOURCE"}
+              {saving
+                ? "SAVING..."
+                : bookmark
+                  ? "SAVE CHANGES"
+                  : "ADD BOOKMARK"}
             </button>
           </footer>
         </form>
