@@ -129,7 +129,9 @@ export default function Workspace({ onLogout }: Props) {
       setColumns(columnResult.columns);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Could not load workspace data."
+        err instanceof Error
+          ? err.message
+          : "Could not load workspace data."
       );
     } finally {
       setLoading(false);
@@ -240,7 +242,9 @@ export default function Workspace({ onLogout }: Props) {
 
         const newPosition =
           destinationBookmarks.length > 0
-            ? Math.max(...destinationBookmarks.map((item) => item.position)) + 1
+            ? Math.max(
+                ...destinationBookmarks.map((item) => item.position)
+              ) + 1
             : 0;
 
         await updateBookmark(draggedBookmark._id, {
@@ -1176,7 +1180,6 @@ export default function Workspace({ onLogout }: Props) {
                   <table className="data-table">
                     <thead>
                       <tr>
-                        <th>DRAG</th>
                         <th>#</th>
                         <th>RESOURCE NAME</th>
                         <th>URL</th>
@@ -1191,13 +1194,13 @@ export default function Workspace({ onLogout }: Props) {
                       </tr>
                     </thead>
 
-                    <tbody>
-                      <SortableContext
-                        items={visibleBookmarks.map(
-                          (item) => `bookmark:${item._id}`
-                        )}
-                        strategy={verticalListSortingStrategy}
-                      >
+                    <SortableContext
+                      items={visibleBookmarks.map(
+                        (item) => `bookmark:${item._id}`
+                      )}
+                      strategy={verticalListSortingStrategy}
+                    >
+                      <tbody>
                         {visibleBookmarks.map((item, index) => (
                           <SortableBookmarkRow
                             key={item._id}
@@ -1296,8 +1299,8 @@ export default function Workspace({ onLogout }: Props) {
                             </td>
                           </SortableBookmarkRow>
                         ))}
-                      </SortableContext>
-                    </tbody>
+                      </tbody>
+                    </SortableContext>
                   </table>
 
                   {visibleBookmarks.length === 0 && (

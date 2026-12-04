@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { GripVertical } from "lucide-react";
 
 type SortableProps = {
   id: string;
@@ -20,7 +19,6 @@ export function SortableCategoryRow({
     attributes,
     listeners,
     setNodeRef,
-    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -33,25 +31,17 @@ export function SortableCategoryRow({
     <div
       ref={setNodeRef}
       className="category-row"
+      {...attributes}
+      {...listeners}
       style={{
         transform: CSS.Transform.toString(transform),
         transition,
         opacity: isDragging ? 0.45 : 1,
         position: "relative",
         zIndex: isDragging ? 2 : undefined,
+        cursor: "grab",
       }}
     >
-      <button
-        ref={setActivatorNodeRef}
-        type="button"
-        className="drag-handle"
-        title="Drag to reorder collection"
-        {...attributes}
-        {...listeners}
-      >
-        <GripVertical size={14} />
-      </button>
-
       {children}
     </div>
   );
@@ -67,7 +57,6 @@ export function SortableBookmarkCard({
     attributes,
     listeners,
     setNodeRef,
-    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -80,25 +69,17 @@ export function SortableBookmarkCard({
     <article
       ref={setNodeRef}
       className={className}
+      {...attributes}
+      {...listeners}
       style={{
         transform: CSS.Transform.toString(transform),
         transition,
         opacity: isDragging ? 0.4 : 1,
         position: "relative",
         zIndex: isDragging ? 2 : undefined,
+        cursor: "grab",
       }}
     >
-      <button
-        ref={setActivatorNodeRef}
-        type="button"
-        className="drag-handle bookmark-drag-handle"
-        title="Drag bookmark"
-        {...attributes}
-        {...listeners}
-      >
-        <GripVertical size={15} />
-      </button>
-
       {children}
     </article>
   );
@@ -113,7 +94,6 @@ export function SortableBookmarkRow({
     attributes,
     listeners,
     setNodeRef,
-    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -125,27 +105,17 @@ export function SortableBookmarkRow({
   return (
     <tr
       ref={setNodeRef}
+      {...attributes}
+      {...listeners}
       style={{
         transform: CSS.Transform.toString(transform),
         transition,
         opacity: isDragging ? 0.4 : 1,
         position: "relative",
         zIndex: isDragging ? 2 : undefined,
+        cursor: "grab",
       }}
     >
-      <td className="drag-cell">
-        <button
-          ref={setActivatorNodeRef}
-          type="button"
-          className="drag-handle"
-          title="Drag bookmark"
-          {...attributes}
-          {...listeners}
-        >
-          <GripVertical size={14} />
-        </button>
-      </td>
-
       {children}
     </tr>
   );
