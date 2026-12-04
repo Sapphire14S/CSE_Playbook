@@ -7,7 +7,6 @@ import Category from "../models/Category.js";
 import Bookmark from "../models/Bookmark.js";
 import CustomColumn from "../models/CustomColumn.js";
 
-
 const router = Router();
 
 router.use(requireAuth);
@@ -20,6 +19,15 @@ const objectIdSchema = z.string().refine(
 const categorySchema = z.object({
   name: z.string().trim().min(1).max(80),
 });
+
+const categoryUpdateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80).optional(),
+    position: z.number().int().min(0).optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: "At least one field is required",
+  });
 
 const bookmarkSchema = z.object({
   title: z.string().trim().min(1).max(150),
@@ -150,16 +158,16 @@ router.post("/categories", async (req, res) => {
   }
 });
 
-// Rename a category
+// Rename or reorder a category
 router.patch("/categories/:id", async (req, res) => {
   if (!objectIdSchema.safeParse(req.params.id).success) {
     return res.status(400).json({ message: "Invalid category ID." });
   }
 
-  const parsed = categorySchema.safeParse(req.body);
+  const parsed = categoryUpdateSchema.safeParse(req.body);
 
   if (!parsed.success) {
-    return res.status(400).json({ message: "Invalid category name." });
+    return res.status(400).json({ message: "Invalid category update." });
   }
 
   try {
@@ -168,7 +176,7 @@ router.patch("/categories/:id", async (req, res) => {
         _id: req.params.id,
         ownerId: getOwnerId(req),
       },
-      { $set: { name: parsed.data.name } },
+      { $set: parsed.data },
       { new: true, runValidators: true }
     );
 
@@ -184,7 +192,9 @@ router.patch("/categories/:id", async (req, res) => {
       "code" in error &&
       error.code === 11000
     ) {
-      return res.status(409).json({ message: "Category name already exists." });
+      return res.status(409).json({
+        message: "Category name already exists.",
+      });
     }
 
     return res.status(500).json({ message: "Could not update category." });
@@ -229,6 +239,7 @@ router.get("/bookmarks", async (req, res) => {
     const filter: Record<string, unknown> = { ownerId };
 
     const categoryId = req.query.categoryId;
+
     if (typeof categoryId === "string") {
       if (categoryId === "uncategorised") {
         filter.categoryId = null;
@@ -248,6 +259,7 @@ router.get("/bookmarks", async (req, res) => {
 
     if (search) {
       const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
       filter.$or = [
         { title: { $regex: escaped, $options: "i" } },
         { url: { $regex: escaped, $options: "i" } },
@@ -314,14 +326,14 @@ router.post("/bookmarks", async (req, res) => {
       ownerId,
       categoryId: data.categoryId || null,
     });
-    
+
     return res.status(201).json({ bookmark });
   } catch {
     return res.status(500).json({ message: "Could not create bookmark." });
   }
 });
 
-// Edit a bookmark
+// Edit or move a bookmark
 router.patch("/bookmarks/:id", async (req, res) => {
   if (!objectIdSchema.safeParse(req.params.id).success) {
     return res.status(400).json({ message: "Invalid bookmark ID." });

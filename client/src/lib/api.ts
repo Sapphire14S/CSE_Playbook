@@ -101,6 +101,16 @@ export async function createCategory(name: string) {
   });
 }
 
+export async function updateCategory(
+  id: string,
+  data: { name?: string; position?: number }
+) {
+  return api<{ category: ApiCategory }>(`/categories/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
 export async function deleteCategory(id: string) {
   return api<{ message: string }>(`/categories/${id}`, {
     method: "DELETE",

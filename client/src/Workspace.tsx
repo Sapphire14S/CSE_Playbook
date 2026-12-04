@@ -24,12 +24,37 @@ import {
   RefreshCw,
 } from "lucide-react";
 
+import {
+  DndContext,
+  PointerSensor,
+  KeyboardSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+
+import {
+  SortableContext,
+  arrayMove,
+  verticalListSortingStrategy,
+  rectSortingStrategy,
+} from "@dnd-kit/sortable";
+
+import {
+  SortableCategoryRow,
+  SortableBookmarkCard,
+  SortableBookmarkRow,
+  UncategorisedDropTarget,
+} from "./components/SortableItems";
+
 import BookmarkEditor from "./components/BookmarkEditor";
 import WorkspaceItemEditor from "./components/WorkspaceItemEditor";
 
 import {
   listCategories,
   createCategory,
+  updateCategory,
   deleteCategory,
   listBookmarks,
   createBookmark,
@@ -79,6 +104,15 @@ export default function Workspace({ onLogout }: Props) {
 
   const importInputRef = useRef<HTMLInputElement>(null);
 
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: {
+        distance: 6,
+      },
+    }),
+    useSensor(KeyboardSensor)
+  );
+
   const reload = useCallback(async () => {
     try {
       setError("");
@@ -116,6 +150,157 @@ export default function Workspace({ onLogout }: Props) {
     if (activeCategory === "Uncategorised") return !item.categoryId;
     return item.categoryId === activeCategory;
   });
+
+  // Drag-and-drop handler
+  async function handleDragEnd(event: DragEndEvent) {
+    const { active, over } = event;
+
+    if (!over || active.id === over.id) return;
+
+    if (search.trim()) {
+      setError("Clear the search before reorganising bookmarks.");
+      return;
+    }
+
+    const activeType = active.data.current?.type;
+    const overType = over.data.current?.type;
+
+    try {
+      setError("");
+
+      // Reorder collections
+      if (activeType === "category" && overType === "category") {
+        const activeId = String(active.id).replace("category:", "");
+        const overId = String(over.id).replace("category:", "");
+
+        const oldIndex = categories.findIndex(
+          (item) => item._id === activeId
+        );
+
+        const newIndex = categories.findIndex(
+          (item) => item._id === overId
+        );
+
+        if (oldIndex < 0 || newIndex < 0) return;
+
+        const reordered = arrayMove(categories, oldIndex, newIndex);
+
+        setCategories(reordered);
+
+        await Promise.all(
+          reordered.map((category, index) =>
+            updateCategory(category._id, { position: index })
+          )
+        );
+
+        await reload();
+        return;
+      }
+
+      // Only bookmarks can be moved to collections or other bookmarks
+      if (activeType !== "bookmark") return;
+
+      const activeId = String(active.id).replace("bookmark:", "");
+
+      const draggedBookmark = bookmarks.find(
+        (item) => item._id === activeId
+      );
+
+      if (!draggedBookmark) return;
+
+      let destinationCategoryId: string | null;
+      let targetBookmark: ApiBookmark | undefined;
+
+      if (overType === "category") {
+        destinationCategoryId = String(over.id).replace(
+          "category:",
+          ""
+        );
+      } else if (overType === "uncategorised") {
+        destinationCategoryId = null;
+      } else if (overType === "bookmark") {
+        const overId = String(over.id).replace("bookmark:", "");
+
+        targetBookmark = bookmarks.find(
+          (item) => item._id === overId
+        );
+
+        if (!targetBookmark) return;
+
+        destinationCategoryId = targetBookmark.categoryId;
+      } else {
+        return;
+      }
+
+      // Move bookmark to another collection
+      if (draggedBookmark.categoryId !== destinationCategoryId) {
+        const destinationBookmarks = bookmarks.filter(
+          (item) => item.categoryId === destinationCategoryId
+        );
+
+        const newPosition =
+          destinationBookmarks.length > 0
+            ? Math.max(...destinationBookmarks.map((item) => item.position)) + 1
+            : 0;
+
+        await updateBookmark(draggedBookmark._id, {
+          categoryId: destinationCategoryId,
+          position: newPosition,
+        });
+
+        await reload();
+        return;
+      }
+
+      // Reorder within the same collection
+      if (!targetBookmark) return;
+
+      const group = bookmarks
+        .filter((item) => item.categoryId === destinationCategoryId)
+        .sort((a, b) => a.position - b.position);
+
+      const oldIndex = group.findIndex(
+        (item) => item._id === draggedBookmark._id
+      );
+
+      const newIndex = group.findIndex(
+        (item) => item._id === targetBookmark?._id
+      );
+
+      if (oldIndex < 0 || newIndex < 0) return;
+
+      const reordered = arrayMove(group, oldIndex, newIndex);
+
+      setBookmarks((current) => {
+        const updated = new Map(
+          reordered.map((item, index) => [
+            item._id,
+            { ...item, position: index },
+          ])
+        );
+
+        return current.map(
+          (item) => updated.get(item._id) ?? item
+        );
+      });
+
+      await Promise.all(
+        reordered.map((item, index) =>
+          updateBookmark(item._id, { position: index })
+        )
+      );
+
+      await reload();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not save the new order."
+      );
+
+      await reload();
+    }
+  }
 
   // Opens the shared bookmark modal in Add mode.
   function addBookmark() {
@@ -636,681 +821,725 @@ export default function Workspace({ onLogout }: Props) {
   }
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-icon">
-            <Terminal size={21} />
-          </div>
-          <div>
-            <div className="brand-name">CSE_PLAYBOOK</div>
-            <div className="brand-subtitle">
-              PERSONAL KNOWLEDGE SYSTEM
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      onDragEnd={(event) => void handleDragEnd(event)}
+    >
+      <div className="app-shell">
+        <header className="topbar">
+          <div className="brand">
+            <div className="brand-icon">
+              <Terminal size={21} />
             </div>
-          </div>
-        </div>
-
-        <div className="topbar-center">
-          <span className="status-dot" />
-          DATABASE WORKSPACE
-          <span className="version-tag">v0.2.0</span>
-        </div>
-
-        <div className="topbar-actions">
-          <button
-            className="icon-button"
-            title="Toggle theme"
-            onClick={() => setDark(!dark)}
-          >
-            {dark ? <Sun size={17} /> : <Moon size={17} />}
-          </button>
-
-          <button
-            className="icon-button"
-            title="Settings"
-            onClick={() => setShowSettings(!showSettings)}
-          >
-            <Settings2 size={17} />
-          </button>
-
-          <div className="avatar">CP</div>
-          <button className="toolbar-button" onClick={onLogout}>
-            Log out
-          </button>
-        </div>
-      </header>
-
-      <div className="workspace">
-        <aside className="sidebar">
-          <div className="sidebar-label">WORKSPACE</div>
-
-          <button
-            className={`nav-item ${
-              activeCategory === "All Bookmarks" ? "active" : ""
-            }`}
-            onClick={() => setActiveCategory("All Bookmarks")}
-          >
-            <LayoutGrid size={17} />
-            <span>All Bookmarks</span>
-            <span className="nav-count">{bookmarks.length}</span>
-          </button>
-
-          <button
-            className={`nav-item ${
-              activeCategory === "Uncategorised" ? "active" : ""
-            }`}
-            onClick={() => setActiveCategory("Uncategorised")}
-          >
-            <Archive size={17} />
-            <span>Uncategorised</span>
-            <span className="nav-count">
-              {bookmarks.filter((item) => !item.categoryId).length}
-            </span>
-          </button>
-
-          <div className="sidebar-heading">
-            <span>COLLECTIONS</span>
-            <button
-              className="tiny-icon-button"
-              onClick={addCategory}
-              title="Add category"
-            >
-              <Plus size={15} />
-            </button>
-          </div>
-
-          <div className="category-list">
-            {categories.map((category) => (
-              <div key={category._id} className="category-row">
-                <button
-                  className={`nav-item ${
-                    activeCategory === category._id ? "active" : ""
-                  }`}
-                  onClick={() => setActiveCategory(category._id)}
-                >
-                  <Folder size={16} />
-                  <span className="category-name">{category.name}</span>
-                  <span className="nav-count">
-                    {
-                      bookmarks.filter(
-                        (item) => item.categoryId === category._id
-                      ).length
-                    }
-                  </span>
-                </button>
-
-                <button
-                  className="category-delete"
-                  title={`Delete ${category.name}`}
-                  onClick={() => void removeCategory(category)}
-                >
-                  <Trash2 size={13} />
-                </button>
-              </div>
-            ))}
-          </div>
-
-          <button
-            className="add-category-button"
-            onClick={addCategory}
-          >
-            <Plus size={15} /> New collection
-          </button>
-
-          <div className="sidebar-bottom">
-            <div className="sidebar-label">SYSTEM INFO</div>
-            <div className="system-row">
-              <span>BOOKMARKS</span>
-              <strong>{bookmarks.length}</strong>
-            </div>
-            <div className="system-row">
-              <span>COLLECTIONS</span>
-              <strong>{categories.length}</strong>
-            </div>
-            <div className="system-row">
-              <span>CUSTOM FIELDS</span>
-              <strong>{columns.length}</strong>
-            </div>
-            <div className="system-status">
-              <span className="status-dot" /> DATABASE CONNECTED
-            </div>
-          </div>
-        </aside>
-
-        <main className="main-content">
-          <div className="breadcrumb">
-            <span>WORKSPACE</span>
-            <span className="crumb-separator">/</span>
-            <span className="breadcrumb-current">
-              {activeCategory === "All Bookmarks"
-                ? "ALL BOOKMARKS"
-                : activeCategory === "Uncategorised"
-                  ? "UNCATEGORISED"
-                  : (
-                      categories.find(
-                        (item) => item._id === activeCategory
-                      )?.name || "COLLECTION"
-                    ).toUpperCase()}
-            </span>
-          </div>
-
-          <section className="page-heading">
             <div>
-              <div className="eyebrow">
-                <Code2 size={14} /> KNOWLEDGE BASE / DIRECTORY
+              <div className="brand-name">CSE_PLAYBOOK</div>
+              <div className="brand-subtitle">
+                PERSONAL KNOWLEDGE SYSTEM
               </div>
+            </div>
+          </div>
 
-              <h1>
-                {activeCategory === "All Bookmarks"
-                  ? "All Bookmarks"
-                  : activeCategory === "Uncategorised"
-                    ? "Uncategorised"
-                    : categories.find(
-                        (item) => item._id === activeCategory
-                      )?.name || "Collection"}
-              </h1>
+          <div className="topbar-center">
+            <span className="status-dot" />
+            DATABASE WORKSPACE
+            <span className="version-tag">v0.2.0</span>
+          </div>
 
-              <p className="page-description">
-                Your personal directory for the tools, resources and
-                knowledge that power your work.
-              </p>
+          <div className="topbar-actions">
+            <button
+              className="icon-button"
+              title="Toggle theme"
+              onClick={() => setDark(!dark)}
+            >
+              {dark ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
+
+            <button
+              className="icon-button"
+              title="Settings"
+              onClick={() => setShowSettings(!showSettings)}
+            >
+              <Settings2 size={17} />
+            </button>
+
+            <div className="avatar">CP</div>
+            <button className="toolbar-button" onClick={onLogout}>
+              Log out
+            </button>
+          </div>
+        </header>
+
+        <div className="workspace">
+          <aside className="sidebar">
+            <div className="sidebar-label">WORKSPACE</div>
+
+            <button
+              className={`nav-item ${
+                activeCategory === "All Bookmarks" ? "active" : ""
+              }`}
+              onClick={() => setActiveCategory("All Bookmarks")}
+            >
+              <LayoutGrid size={17} />
+              <span>All Bookmarks</span>
+              <span className="nav-count">{bookmarks.length}</span>
+            </button>
+
+            <UncategorisedDropTarget>
+              <button
+                className={`nav-item ${
+                  activeCategory === "Uncategorised" ? "active" : ""
+                }`}
+                onClick={() => setActiveCategory("Uncategorised")}
+              >
+                <Archive size={17} />
+                <span>Uncategorised</span>
+                <span className="nav-count">
+                  {bookmarks.filter((item) => !item.categoryId).length}
+                </span>
+              </button>
+            </UncategorisedDropTarget>
+
+            <div className="sidebar-heading">
+              <span>COLLECTIONS</span>
+              <button
+                className="tiny-icon-button"
+                onClick={addCategory}
+                title="Add category"
+              >
+                <Plus size={15} />
+              </button>
+            </div>
+
+            <div className="category-list">
+              <SortableContext
+                items={categories.map(
+                  (category) => `category:${category._id}`
+                )}
+                strategy={verticalListSortingStrategy}
+              >
+                {categories.map((category) => (
+                  <SortableCategoryRow
+                    key={category._id}
+                    id={`category:${category._id}`}
+                  >
+                    <button
+                      className={`nav-item ${
+                        activeCategory === category._id ? "active" : ""
+                      }`}
+                      onClick={() => setActiveCategory(category._id)}
+                    >
+                      <Folder size={16} />
+                      <span className="category-name">{category.name}</span>
+                      <span className="nav-count">
+                        {
+                          bookmarks.filter(
+                            (item) => item.categoryId === category._id
+                          ).length
+                        }
+                      </span>
+                    </button>
+
+                    <button
+                      className="category-delete"
+                      title={`Delete ${category.name}`}
+                      onClick={() => void removeCategory(category)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </SortableCategoryRow>
+                ))}
+              </SortableContext>
             </div>
 
             <button
-              className="primary-button"
-              onClick={addBookmark}
+              className="add-category-button"
+              onClick={addCategory}
             >
-              <Plus size={17} /> Add bookmark
+              <Plus size={15} /> New collection
             </button>
-          </section>
 
-          <section className="stats-row">
-            <div className="stat-card">
-              <div className="stat-icon">
-                <Bookmark size={17} />
+            <div className="sidebar-bottom">
+              <div className="sidebar-label">SYSTEM INFO</div>
+              <div className="system-row">
+                <span>BOOKMARKS</span>
+                <strong>{bookmarks.length}</strong>
               </div>
-              <div>
-                <div className="stat-label">TOTAL BOOKMARKS</div>
-                <div className="stat-value">{bookmarks.length}</div>
+              <div className="system-row">
+                <span>COLLECTIONS</span>
+                <strong>{categories.length}</strong>
               </div>
-              <span className="stat-note">DATABASE</span>
-            </div>
-
-            <div className="stat-card">
-              <div className="stat-icon">
-                <Folder size={17} />
+              <div className="system-row">
+                <span>CUSTOM FIELDS</span>
+                <strong>{columns.length}</strong>
               </div>
-              <div>
-                <div className="stat-label">COLLECTIONS</div>
-                <div className="stat-value">{categories.length}</div>
-              </div>
-              <span className="stat-note">CATEGORIES</span>
-            </div>
-
-            <div className="stat-card">
-              <div className="stat-icon">
-                <Columns3 size={17} />
-              </div>
-              <div>
-                <div className="stat-label">CUSTOM COLUMNS</div>
-                <div className="stat-value">{columns.length}</div>
-              </div>
-              <span className="stat-note">CONFIGURABLE</span>
-            </div>
-          </section>
-
-          <section className="directory-section">
-            <div className="section-title-row">
-              <div>
-                <h2>
-                  <span className="heading-marker">▌</span> RESOURCE
-                  DIRECTORY
-                </h2>
-                <p>Browse, search and organise your saved links.</p>
-              </div>
-
-              <div className="view-switch">
-                <button
-                  className={view === "grid" ? "selected" : ""}
-                  onClick={() => setView("grid")}
-                  title="Grid view"
-                >
-                  <Grid2X2 size={16} />
-                </button>
-
-                <button
-                  className={view === "list" ? "selected" : ""}
-                  onClick={() => setView("list")}
-                  title="List view"
-                >
-                  <List size={17} />
-                </button>
-
-                <button
-                  className={view === "table" ? "selected" : ""}
-                  onClick={() => setView("table")}
-                  title="Spreadsheet view"
-                >
-                  <Table2 size={16} />
-                </button>
+              <div className="system-status">
+                <span className="status-dot" /> DATABASE CONNECTED
               </div>
             </div>
+          </aside>
 
-            <div className="toolbar">
-              <div className="search-box">
-                <Search size={17} />
-                <input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search saved bookmarks..."
-                />
-                <kbd>SEARCH</kbd>
+          <main className="main-content">
+            <div className="breadcrumb">
+              <span>WORKSPACE</span>
+              <span className="crumb-separator">/</span>
+              <span className="breadcrumb-current">
+                {activeCategory === "All Bookmarks"
+                  ? "ALL BOOKMARKS"
+                  : activeCategory === "Uncategorised"
+                    ? "UNCATEGORISED"
+                    : (
+                        categories.find(
+                          (item) => item._id === activeCategory
+                        )?.name || "COLLECTION"
+                      ).toUpperCase()}
+              </span>
+            </div>
+
+            <section className="page-heading">
+              <div>
+                <div className="eyebrow">
+                  <Code2 size={14} /> KNOWLEDGE BASE / DIRECTORY
+                </div>
+
+                <h1>
+                  {activeCategory === "All Bookmarks"
+                    ? "All Bookmarks"
+                    : activeCategory === "Uncategorised"
+                      ? "Uncategorised"
+                      : categories.find(
+                          (item) => item._id === activeCategory
+                        )?.name || "Collection"}
+                </h1>
+
+                <p className="page-description">
+                  Your personal directory for the tools, resources and
+                  knowledge that power your work.
+                </p>
               </div>
 
               <button
-                className="toolbar-button"
-                onClick={() => void reload()}
-                title="Refresh data"
+                className="primary-button"
+                onClick={addBookmark}
               >
-                <RefreshCw size={15} /> Refresh
+                <Plus size={17} /> Add bookmark
               </button>
+            </section>
 
-              <button
-                className="toolbar-button"
-                onClick={exportData}
-              >
-                <ArrowUpRight size={15} /> Export
-              </button>
+            <section className="stats-row">
+              <div className="stat-card">
+                <div className="stat-icon">
+                  <Bookmark size={17} />
+                </div>
+                <div>
+                  <div className="stat-label">TOTAL BOOKMARKS</div>
+                  <div className="stat-value">{bookmarks.length}</div>
+                </div>
+                <span className="stat-note">DATABASE</span>
+              </div>
 
-              <button
-                className="toolbar-button"
-                onClick={() => importInputRef.current?.click()}
-              >
-                <Upload size={15} /> Import
-              </button>
+              <div className="stat-card">
+                <div className="stat-icon">
+                  <Folder size={17} />
+                </div>
+                <div>
+                  <div className="stat-label">COLLECTIONS</div>
+                  <div className="stat-value">{categories.length}</div>
+                </div>
+                <span className="stat-note">CATEGORIES</span>
+              </div>
 
-              <input
-                ref={importInputRef}
-                type="file"
-                accept=".json,application/json"
-                hidden
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) void importData(file);
-                  event.target.value = "";
-                }}
-              />
+              <div className="stat-card">
+                <div className="stat-icon">
+                  <Columns3 size={17} />
+                </div>
+                <div>
+                  <div className="stat-label">CUSTOM COLUMNS</div>
+                  <div className="stat-value">{columns.length}</div>
+                </div>
+                <span className="stat-note">CONFIGURABLE</span>
+              </div>
+            </section>
 
-              <button
-                className="toolbar-button"
-                onClick={addCustomColumn}
-              >
-                <Plus size={15} /> Add column
-              </button>
-            </div>
+            <section className="directory-section">
+              <div className="section-title-row">
+                <div>
+                  <h2>
+                    <span className="heading-marker">▌</span> RESOURCE
+                    DIRECTORY
+                  </h2>
+                  <p>Browse, search and organise your saved links.</p>
+                </div>
 
-            {error && (
-              <div className="auth-error" role="alert">
-                {error}
+                <div className="view-switch">
+                  <button
+                    className={view === "grid" ? "selected" : ""}
+                    onClick={() => setView("grid")}
+                    title="Grid view"
+                  >
+                    <Grid2X2 size={16} />
+                  </button>
+
+                  <button
+                    className={view === "list" ? "selected" : ""}
+                    onClick={() => setView("list")}
+                    title="List view"
+                  >
+                    <List size={17} />
+                  </button>
+
+                  <button
+                    className={view === "table" ? "selected" : ""}
+                    onClick={() => setView("table")}
+                    title="Spreadsheet view"
+                  >
+                    <Table2 size={16} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="toolbar">
+                <div className="search-box">
+                  <Search size={17} />
+                  <input
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search saved bookmarks..."
+                  />
+                  <kbd>SEARCH</kbd>
+                </div>
+
                 <button
                   className="toolbar-button"
                   onClick={() => void reload()}
+                  title="Refresh data"
                 >
-                  Retry
+                  <RefreshCw size={15} /> Refresh
                 </button>
-              </div>
-            )}
 
-            {loading ? (
-              <div className="empty-state">
-                <RefreshCw size={25} />
-                <h3>Loading your workspace...</h3>
-                <p>
-                  Fetching categories, bookmarks and columns from the server.
-                </p>
-              </div>
-            ) : view === "table" ? (
-              <div className="data-table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>#</th>
-                      <th>RESOURCE NAME</th>
-                      <th>URL</th>
-                      <th>CATEGORY</th>
-                      <th>DESCRIPTION</th>
-                      {columns.map((column) => (
-                        <th key={column._id}>
-                          {column.name.toUpperCase()}
-                        </th>
-                      ))}
-                      <th>ACTIONS</th>
-                    </tr>
-                  </thead>
-
-                  <tbody>
-                    {visibleBookmarks.map((item, index) => (
-                      <tr key={item._id}>
-                        <td className="row-number">
-                          {String(index + 1).padStart(3, "0")}
-                        </td>
-
-                        <td>
-                          <button
-                            className="cell-edit cell-title"
-                            title="Click to edit title"
-                            onClick={() => void editCell(item, "title")}
-                          >
-                            {item.title}
-                          </button>
-                        </td>
-
-                        <td>
-                          <button
-                            className="cell-edit cell-url"
-                            title="Click to edit URL"
-                            onClick={() => void editCell(item, "url")}
-                          >
-                            {item.url.replace(/^https?:\/\//, "")}
-                          </button>
-                        </td>
-
-                        <td>
-                          {categories.find(
-                            (category) =>
-                              category._id === item.categoryId
-                          )?.name || "Uncategorised"}
-                        </td>
-
-                        <td>
-                          <button
-                            className="cell-edit"
-                            title="Click to edit description"
-                            onClick={() =>
-                              void editCell(item, "description")
-                            }
-                          >
-                            {item.description || "—"}
-                          </button>
-                        </td>
-
-                        {columns.map((column) => {
-                          const value =
-                            item.customFields?.[column.key];
-
-                          return (
-                            <td key={column._id}>
-                              <button
-                                className="cell-edit"
-                                title={`Click to edit ${column.name}`}
-                                onClick={() =>
-                                  void editCell(item, "title", column)
-                                }
-                              >
-                                {value == null || value === ""
-                                  ? "＋ Add value"
-                                  : String(value)}
-                              </button>
-                            </td>
-                          );
-                        })}
-
-                        <td>
-                          <div className="table-actions">
-                            <button
-                              type="button"
-                              title="Edit bookmark"
-                              onClick={() => editBookmark(item)}
-                            >
-                              EDIT
-                            </button>
-
-                            <a
-                              href={item.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="Open resource"
-                            >
-                              <ExternalLink size={15} />
-                            </a>
-
-                            <button
-                              title="Delete bookmark"
-                              onClick={() => void removeBookmark(item)}
-                            >
-                              <Trash2 size={15} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-
-                {visibleBookmarks.length === 0 && (
-                  <div className="table-empty">
-                    No resources found. Add a bookmark to get started.
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div
-                className={`bookmark-grid ${
-                  view === "list" ? "list-view" : ""
-                }`}
-              >
-                {visibleBookmarks.map((item, index) => (
-                  <article className="bookmark-card" key={item._id}>
-                    <div className="bookmark-card-top">
-                      <div className="resource-icon">
-                        {item.title.slice(0, 1).toUpperCase()}
-                      </div>
-
-                      <span className="resource-number">
-                        #{String(index + 1).padStart(3, "0")}
-                      </span>
-
-                      <button
-                        className="delete-button"
-                        title="Delete bookmark"
-                        onClick={() => void removeBookmark(item)}
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
-
-                    <div className="bookmark-card-body">
-                      <div className="bookmark-category">
-                        {categories.find(
-                          (category) =>
-                            category._id === item.categoryId
-                        )?.name || "Uncategorised"}
-                      </div>
-
-                      <h3>{item.title}</h3>
-                      <p>
-                        {item.description || "No description added."}
-                      </p>
-
-                      <div className="bookmark-url">
-                        {item.url.replace(/^https?:\/\//, "")}
-                      </div>
-
-                      {columns.some(
-                        (column) =>
-                          item.customFields?.[column.key] != null
-                      ) && (
-                        <div className="custom-fields">
-                          {columns.map((column) => {
-                            const value =
-                              item.customFields?.[column.key];
-
-                            if (value == null || value === "") {
-                              return null;
-                            }
-
-                            return (
-                              <div
-                                className="custom-field"
-                                key={column._id}
-                              >
-                                <span>{column.name}</span>
-                                <strong>{String(value)}</strong>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="bookmark-card-footer">
-                      <span>
-                        <span className="mini-status" /> SAVED RESOURCE
-                      </span>
-
-                      <button
-                        type="button"
-                        className="toolbar-button"
-                        onClick={() => editBookmark(item)}
-                      >
-                        EDIT
-                      </button>
-
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        OPEN <ExternalLink size={14} />
-                      </a>
-                    </div>
-                  </article>
-                ))}
-
-                {visibleBookmarks.length === 0 && (
-                  <div className="empty-state">
-                    <Search size={28} />
-                    <h3>
-                      {search
-                        ? "No matching resources"
-                        : "No resources here yet"}
-                    </h3>
-                    <p>
-                      Add a bookmark or choose another collection to get
-                      started.
-                    </p>
-                    <button
-                      className="primary-button"
-                      onClick={addBookmark}
-                    >
-                      <Plus size={16} /> Add bookmark
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
-
-          {showSettings && (
-            <section className="settings-panel">
-              <div className="settings-panel-heading">
-                <h2>
-                  <Settings2 size={17} /> WORKSPACE SETTINGS
-                </h2>
-                <button
-                  className="tiny-icon-button"
-                  onClick={() => setShowSettings(false)}
-                >
-                  ✕
-                </button>
-              </div>
-
-              <p>Manage your workspace preferences.</p>
-
-              <div className="settings-row">
-                <span>Appearance</span>
-                <button
-                  className="toolbar-button"
-                  onClick={() => setDark(!dark)}
-                >
-                  {dark ? <Sun size={15} /> : <Moon size={15} />}
-                  {dark ? "Light mode" : "Dark mode"}
-                </button>
-              </div>
-
-              <div className="settings-row">
-                <span>Download a backup of your database data</span>
                 <button
                   className="toolbar-button"
                   onClick={exportData}
                 >
-                  Export JSON
+                  <ArrowUpRight size={15} /> Export
+                </button>
+
+                <button
+                  className="toolbar-button"
+                  onClick={() => importInputRef.current?.click()}
+                >
+                  <Upload size={15} /> Import
+                </button>
+
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  hidden
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void importData(file);
+                    event.target.value = "";
+                  }}
+                />
+
+                <button
+                  className="toolbar-button"
+                  onClick={addCustomColumn}
+                >
+                  <Plus size={15} /> Add column
                 </button>
               </div>
 
-              <section className="column-manager">
-                <h3>FIELD CONFIGURATION</h3>
-                <p>Rename or remove your custom spreadsheet fields.</p>
+              {error && (
+                <div className="auth-error" role="alert">
+                  {error}
+                  <button
+                    className="toolbar-button"
+                    onClick={() => void reload()}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
 
-                {columns.length === 0 ? (
-                  <p>No custom columns yet. Add one to get started.</p>
-                ) : (
-                  columns.map((column) => (
-                    <div
-                      className="column-manager-row"
-                      key={column._id}
-                    >
-                      <div>
-                        <strong>{column.name}</strong>
-                        <small>{column.type.toUpperCase()}</small>
-                      </div>
+              {loading ? (
+                <div className="empty-state">
+                  <RefreshCw size={25} />
+                  <h3>Loading your workspace...</h3>
+                  <p>
+                    Fetching categories, bookmarks and columns from the server.
+                  </p>
+                </div>
+              ) : view === "table" ? (
+                <div className="data-table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>DRAG</th>
+                        <th>#</th>
+                        <th>RESOURCE NAME</th>
+                        <th>URL</th>
+                        <th>CATEGORY</th>
+                        <th>DESCRIPTION</th>
+                        {columns.map((column) => (
+                          <th key={column._id}>
+                            {column.name.toUpperCase()}
+                          </th>
+                        ))}
+                        <th>ACTIONS</th>
+                      </tr>
+                    </thead>
 
-                      <div className="column-manager-actions">
-                        <button
-                          onClick={() => void manageColumn(column)}
-                        >
-                          RENAME
-                        </button>
+                    <tbody>
+                      <SortableContext
+                        items={visibleBookmarks.map(
+                          (item) => `bookmark:${item._id}`
+                        )}
+                        strategy={verticalListSortingStrategy}
+                      >
+                        {visibleBookmarks.map((item, index) => (
+                          <SortableBookmarkRow
+                            key={item._id}
+                            id={`bookmark:${item._id}`}
+                          >
+                            <td className="row-number">
+                              {String(index + 1).padStart(3, "0")}
+                            </td>
 
-                        <button
-                          className="danger"
-                          onClick={() => void removeColumn(column)}
-                        >
-                          DELETE
-                        </button>
-                      </div>
+                            <td>
+                              <button
+                                className="cell-edit cell-title"
+                                title="Click to edit title"
+                                onClick={() => void editCell(item, "title")}
+                              >
+                                {item.title}
+                              </button>
+                            </td>
+
+                            <td>
+                              <button
+                                className="cell-edit cell-url"
+                                title="Click to edit URL"
+                                onClick={() => void editCell(item, "url")}
+                              >
+                                {item.url.replace(/^https?:\/\//, "")}
+                              </button>
+                            </td>
+
+                            <td>
+                              {categories.find(
+                                (category) =>
+                                  category._id === item.categoryId
+                              )?.name || "Uncategorised"}
+                            </td>
+
+                            <td>
+                              <button
+                                className="cell-edit"
+                                title="Click to edit description"
+                                onClick={() =>
+                                  void editCell(item, "description")
+                                }
+                              >
+                                {item.description || "—"}
+                              </button>
+                            </td>
+
+                            {columns.map((column) => {
+                              const value =
+                                item.customFields?.[column.key];
+
+                              return (
+                                <td key={column._id}>
+                                  <button
+                                    className="cell-edit"
+                                    title={`Click to edit ${column.name}`}
+                                    onClick={() =>
+                                      void editCell(item, "title", column)
+                                    }
+                                  >
+                                    {value == null || value === ""
+                                      ? "＋ Add value"
+                                      : String(value)}
+                                  </button>
+                                </td>
+                              );
+                            })}
+
+                            <td>
+                              <div className="table-actions">
+                                <button
+                                  type="button"
+                                  title="Edit bookmark"
+                                  onClick={() => editBookmark(item)}
+                                >
+                                  EDIT
+                                </button>
+
+                                <a
+                                  href={item.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Open resource"
+                                >
+                                  <ExternalLink size={15} />
+                                </a>
+
+                                <button
+                                  title="Delete bookmark"
+                                  onClick={() => void removeBookmark(item)}
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              </div>
+                            </td>
+                          </SortableBookmarkRow>
+                        ))}
+                      </SortableContext>
+                    </tbody>
+                  </table>
+
+                  {visibleBookmarks.length === 0 && (
+                    <div className="table-empty">
+                      No resources found. Add a bookmark to get started.
                     </div>
-                  ))
-                )}
-              </section>
+                  )}
+                </div>
+              ) : (
+                <div
+                  className={`bookmark-grid ${
+                    view === "list" ? "list-view" : ""
+                  }`}
+                >
+                  <SortableContext
+                    items={visibleBookmarks.map(
+                      (item) => `bookmark:${item._id}`
+                    )}
+                    strategy={
+                      view === "grid"
+                        ? rectSortingStrategy
+                        : verticalListSortingStrategy
+                    }
+                  >
+                    {visibleBookmarks.map((item, index) => (
+                      <SortableBookmarkCard
+                        key={item._id}
+                        id={`bookmark:${item._id}`}
+                        className="bookmark-card"
+                      >
+                        <div className="bookmark-card-top">
+                          <div className="resource-icon">
+                            {item.title.slice(0, 1).toUpperCase()}
+                          </div>
+
+                          <span className="resource-number">
+                            #{String(index + 1).padStart(3, "0")}
+                          </span>
+
+                          <button
+                            className="delete-button"
+                            title="Delete bookmark"
+                            onClick={() => void removeBookmark(item)}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+
+                        <div className="bookmark-card-body">
+                          <div className="bookmark-category">
+                            {categories.find(
+                              (category) =>
+                                category._id === item.categoryId
+                            )?.name || "Uncategorised"}
+                          </div>
+
+                          <h3>{item.title}</h3>
+                          <p>
+                            {item.description || "No description added."}
+                          </p>
+
+                          <div className="bookmark-url">
+                            {item.url.replace(/^https?:\/\//, "")}
+                          </div>
+
+                          {columns.some(
+                            (column) =>
+                              item.customFields?.[column.key] != null
+                          ) && (
+                            <div className="custom-fields">
+                              {columns.map((column) => {
+                                const value =
+                                  item.customFields?.[column.key];
+
+                                if (value == null || value === "") {
+                                  return null;
+                                }
+
+                                return (
+                                  <div
+                                    className="custom-field"
+                                    key={column._id}
+                                  >
+                                    <span>{column.name}</span>
+                                    <strong>{String(value)}</strong>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="bookmark-card-footer">
+                          <span>
+                            <span className="mini-status" /> SAVED RESOURCE
+                          </span>
+
+                          <button
+                            type="button"
+                            className="toolbar-button"
+                            onClick={() => editBookmark(item)}
+                          >
+                            EDIT
+                          </button>
+
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            OPEN <ExternalLink size={14} />
+                          </a>
+                        </div>
+                      </SortableBookmarkCard>
+                    ))}
+                  </SortableContext>
+
+                  {visibleBookmarks.length === 0 && (
+                    <div className="empty-state">
+                      <Search size={28} />
+                      <h3>
+                        {search
+                          ? "No matching resources"
+                          : "No resources here yet"}
+                      </h3>
+                      <p>
+                        Add a bookmark or choose another collection to get
+                        started.
+                      </p>
+                      <button
+                        className="primary-button"
+                        onClick={addBookmark}
+                      >
+                        <Plus size={16} /> Add bookmark
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
-          )}
 
-          <footer className="main-footer">
-            <span>CSE_PLAYBOOK © 2026</span>
-            <span>BUILT FOR CURIOSITY ✳</span>
-            <span>
-              DATABASE WORKSPACE <ChevronDown size={13} />
-            </span>
-          </footer>
-        </main>
+            {showSettings && (
+              <section className="settings-panel">
+                <div className="settings-panel-heading">
+                  <h2>
+                    <Settings2 size={17} /> WORKSPACE SETTINGS
+                  </h2>
+                  <button
+                    className="tiny-icon-button"
+                    onClick={() => setShowSettings(false)}
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <p>Manage your workspace preferences.</p>
+
+                <div className="settings-row">
+                  <span>Appearance</span>
+                  <button
+                    className="toolbar-button"
+                    onClick={() => setDark(!dark)}
+                  >
+                    {dark ? <Sun size={15} /> : <Moon size={15} />}
+                    {dark ? "Light mode" : "Dark mode"}
+                  </button>
+                </div>
+
+                <div className="settings-row">
+                  <span>Download a backup of your database data</span>
+                  <button
+                    className="toolbar-button"
+                    onClick={exportData}
+                  >
+                    Export JSON
+                  </button>
+                </div>
+
+                <section className="column-manager">
+                  <h3>FIELD CONFIGURATION</h3>
+                  <p>Rename or remove your custom spreadsheet fields.</p>
+
+                  {columns.length === 0 ? (
+                    <p>No custom columns yet. Add one to get started.</p>
+                  ) : (
+                    columns.map((column) => (
+                      <div
+                        className="column-manager-row"
+                        key={column._id}
+                      >
+                        <div>
+                          <strong>{column.name}</strong>
+                          <small>{column.type.toUpperCase()}</small>
+                        </div>
+
+                        <div className="column-manager-actions">
+                          <button
+                            onClick={() => void manageColumn(column)}
+                          >
+                            RENAME
+                          </button>
+
+                          <button
+                            className="danger"
+                            onClick={() => void removeColumn(column)}
+                          >
+                            DELETE
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </section>
+              </section>
+            )}
+
+            <footer className="main-footer">
+              <span>CSE_PLAYBOOK © 2026</span>
+              <span>BUILT FOR CURIOSITY ✳</span>
+              <span>
+                DATABASE WORKSPACE <ChevronDown size={13} />
+              </span>
+            </footer>
+          </main>
+        </div>
+
+        <BookmarkEditor
+          isOpen={showBookmarkEditor}
+          bookmark={editingBookmark}
+          categories={categories}
+          columns={columns}
+          onSave={saveBookmark}
+          onClose={closeBookmarkEditor}
+        />
+
+        <WorkspaceItemEditor
+          isOpen={workspaceEditorMode !== null}
+          mode={workspaceEditorMode ?? "collection"}
+          onSave={saveWorkspaceItem}
+          onClose={() => setWorkspaceEditorMode(null)}
+        />
       </div>
-
-      <BookmarkEditor
-        isOpen={showBookmarkEditor}
-        bookmark={editingBookmark}
-        categories={categories}
-        columns={columns}
-        onSave={saveBookmark}
-        onClose={closeBookmarkEditor}
-      />
-
-      <WorkspaceItemEditor
-        isOpen={workspaceEditorMode !== null}
-        mode={workspaceEditorMode ?? "collection"}
-        onSave={saveWorkspaceItem}
-        onClose={() => setWorkspaceEditorMode(null)}
-      />
-    </div>
+    </DndContext>
   );
 }
