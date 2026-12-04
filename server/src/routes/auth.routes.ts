@@ -32,10 +32,12 @@ function setAuthCookie(res: import("express").Response, userId: string) {
     expiresIn: "7d",
   });
 
+  const isProduction = process.env.NODE_ENV === "production";
+
   res.cookie("cse_session", token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    secure: isProduction,
+    sameSite: isProduction ? "none" : "lax",
     path: "/",
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
@@ -111,13 +113,15 @@ router.post("/login", async (req, res) => {
 });
 
 router.post("/logout", (_req, res) => {
+  const isProduction = process.env.NODE_ENV === "production";
+
   res.clearCookie("cse_session", {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    secure: isProduction,
+    sameSite: isProduction ? "none" : "lax",
     path: "/",
   });
-
+  
   return res.json({ message: "Logged out." });
 });
 
