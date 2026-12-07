@@ -22,9 +22,6 @@ import {
   Trash2,
   Columns3,
   RefreshCw,
-  Pencil,
-  Check,
-  X,
 } from "lucide-react";
 
 import {
@@ -100,9 +97,6 @@ export default function Workspace({ onLogout }: Props) {
   const [editingBookmark, setEditingBookmark] =
     useState<ApiBookmark | null>(null);
   const [showBookmarkEditor, setShowBookmarkEditor] = useState(false);
-  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
-  const [editingCategoryName, setEditingCategoryName] = useState("");
-  const [hoveredCategoryId, setHoveredCategoryId] = useState<string | null>(null);
 
   const [workspaceEditorMode, setWorkspaceEditorMode] = useState<
     "collection" | "column" | null
@@ -393,42 +387,6 @@ export default function Workspace({ onLogout }: Props) {
       });
 
       await reload();
-    }
-  }
-
-  function startRenameCategory(category: ApiCategory) {
-    setEditingCategoryId(category._id);
-    setEditingCategoryName(category.name);
-    setError("");
-  }
-
-  function cancelRenameCategory() {
-    setEditingCategoryId(null);
-    setEditingCategoryName("");
-  }
-
-  async function saveCategoryName(category: ApiCategory) {
-    const trimmedName = editingCategoryName.trim();
-
-    if (!trimmedName) {
-      setError("Collection name cannot be empty.");
-      return;
-    }
-
-    if (trimmedName === category.name) {
-      cancelRenameCategory();
-      return;
-    }
-
-    try {
-      setError("");
-      await updateCategory(category._id, { name: trimmedName });
-      cancelRenameCategory();
-      await reload();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not rename collection."
-      );
     }
   }
 
@@ -964,164 +922,37 @@ export default function Workspace({ onLogout }: Props) {
                 )}
                 strategy={verticalListSortingStrategy}
               >
-                {categories.map((category) => {
-                  const isRenaming = editingCategoryId === category._id;
-                  const actionsVisible =
-                    hoveredCategoryId === category._id || isRenaming;
-
-                  return (
-                    <SortableCategoryRow
-                      key={category._id}
-                      id={`category:${category._id}`}
+                {categories.map((category) => (
+                  <SortableCategoryRow
+                    key={category._id}
+                    id={`category:${category._id}`}
+                  >
+                    <button
+                      className={`nav-item ${
+                        activeCategory === category._id ? "active" : ""
+                      }`}
+                      onClick={() => setActiveCategory(category._id)}
                     >
-                      <div
-                        style={{ width: "100%" }}
-                        onMouseEnter={() => setHoveredCategoryId(category._id)}
-                        onMouseLeave={() => setHoveredCategoryId(null)}
-                      >
-                        {isRenaming ? (
-                          <div
-                            className={`nav-item ${
-                              activeCategory === category._id ? "active" : ""
-                            }`}
-                            style={{ paddingRight: 76 }}
-                          >
-                            <Folder size={16} />
-                            <input
-                              autoFocus
-                              aria-label="Collection name"
-                              value={editingCategoryName}
-                              onChange={(event) =>
-                                setEditingCategoryName(event.target.value)
-                              }
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter") {
-                                  event.preventDefault();
-                                  void saveCategoryName(category);
-                                } else if (event.key === "Escape") {
-                                  event.preventDefault();
-                                  cancelRenameCategory();
-                                }
-                              }}
-                              onPointerDown={(event) => event.stopPropagation()}
-                              style={{
-                                flex: 1,
-                                minWidth: 0,
-                                width: "100%",
-                                border: "none",
-                                outline: "none",
-                                background: "transparent",
-                                color: "inherit",
-                                font: "inherit",
-                              }}
-                            />
-                            <span className="nav-count">
-                              {
-                                bookmarks.filter(
-                                  (item) => item.categoryId === category._id
-                                ).length
-                              }
-                            </span>
-                          </div>
-                        ) : (
-                          <button
-                            className={`nav-item ${
-                              activeCategory === category._id ? "active" : ""
-                            }`}
-                            style={{ paddingRight: 76 }}
-                            onClick={() => setActiveCategory(category._id)}
-                          >
-                            <Folder size={16} />
-                            <span className="category-name">{category.name}</span>
-                            <span className="nav-count">
-                              {
-                                bookmarks.filter(
-                                  (item) => item.categoryId === category._id
-                                ).length
-                              }
-                            </span>
-                          </button>
-                        )}
+                      <Folder size={16} />
+                      <span className="category-name">{category.name}</span>
+                      <span className="nav-count">
+                        {
+                          bookmarks.filter(
+                            (item) => item.categoryId === category._id
+                          ).length
+                        }
+                      </span>
+                    </button>
 
-                        <div
-                          style={{
-                            position: "absolute",
-                            right: 7,
-                            top: "50%",
-                            transform: "translateY(-50%)",
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 2,
-                            opacity: actionsVisible ? 1 : 0,
-                            pointerEvents: actionsVisible ? "auto" : "none",
-                            transition: "opacity 120ms ease",
-                            zIndex: 3,
-                          }}
-                        >
-                          {isRenaming ? (
-                            <>
-                              <button
-                                type="button"
-                                className="tiny-icon-button"
-                                title="Save collection name"
-                                aria-label="Save collection name"
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  void saveCategoryName(category);
-                                }}
-                              >
-                                <Check size={14} />
-                              </button>
-                              <button
-                                type="button"
-                                className="tiny-icon-button"
-                                title="Cancel rename"
-                                aria-label="Cancel rename"
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  cancelRenameCategory();
-                                }}
-                              >
-                                <X size={14} />
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                className="tiny-icon-button"
-                                title={`Rename ${category.name}`}
-                                aria-label={`Rename ${category.name}`}
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  startRenameCategory(category);
-                                }}
-                              >
-                                <Pencil size={13} />
-                              </button>
-                              <button
-                                type="button"
-                                className="tiny-icon-button"
-                                title={`Delete ${category.name}`}
-                                aria-label={`Delete ${category.name}`}
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  void removeCategory(category);
-                                }}
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    </SortableCategoryRow>
-                  );
-                })}
+                    <button
+                      className="category-delete"
+                      title={`Delete ${category.name}`}
+                      onClick={() => void removeCategory(category)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </SortableCategoryRow>
+                ))}
               </SortableContext>
             </div>
 
